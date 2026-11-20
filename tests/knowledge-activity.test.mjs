@@ -137,3 +137,11 @@ test("ordinary queries remain busy but have no agent or external transfer animat
   assert.ok(!state.runs.plain && state.runs.sup);
   assert.ok(state.transfers.every(transfer => transfer.runId === "sup"));
 });
+
+test("intention is a recognized knowledge caller in both directions", () => {
+  const args = { sender: "意图识别智能体" };
+  const request = event("intent-call", "received", { args });
+  const response = event("intent-call", "completed", { args });
+  assert.deepEqual([request.sourceAgentId, request.targetAgentId], ["intent", "rag"]);
+  assert.deepEqual([response.sourceAgentId, response.targetAgentId], ["rag", "intent"]);
+});

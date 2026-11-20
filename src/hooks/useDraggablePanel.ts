@@ -29,15 +29,16 @@ export function useDraggablePanel(
   panelRef: RefObject<HTMLElement | null>,
   open: boolean,
   storageKey: string,
+  anchorRef?: RefObject<HTMLElement | null>,
 ) {
   const position = useRef<Position | null>(null);
   const drag = useRef<Drag | null>(null);
 
   const savePosition = useCallback(() => {
-    if (!position.current) return;
+    if (!position.current || anchorRef) return;
     try { localStorage.setItem(storageKey, JSON.stringify(position.current)); }
     catch { /* Closing and reopening still uses the position held in memory. */ }
-  }, [storageKey]);
+  }, [storageKey, anchorRef]);
 
   const placePanel = useCallback((next: Position) => {
     const panel = panelRef.current;
@@ -60,7 +61,18 @@ export function useDraggablePanel(
     const panel = panelRef.current;
     if (!open || !panel) return;
     const rect = panel.getBoundingClientRect();
-    placePanel(position.current ?? readPosition(storageKey) ?? { x: rect.left, y: rect.top });
+    const anchor = anchorRef?.current?.getBoundingClientRect();
+    if (anchor) {
+      const gap = 12;
+      let y = anchor.bottom + gap;
+      if (y + rect.height > window.innerHeight - EDGE && anchor.top - rect.height - gap >= EDGE) {
+        y = anchor.top - rect.height - gap;
+      }
+      // Start beside the triggering card on every open; dragging remains free.
+      placePanel({ x: anchor.right - rect.width, y });
+    } else {
+      placePanel(position.current ?? readPosition(storageKey) ?? { x: rect.left, y: rect.top });
+    }
     const keepVisible = () => {
       if (position.current) placePanel(position.current);
     };
@@ -74,7 +86,7 @@ export function useDraggablePanel(
       drag.current = null;
       savePosition();
     };
-  }, [open, panelRef, placePanel, savePosition, storageKey]);
+  }, [open, panelRef, placePanel, savePosition, storageKey, anchorRef]);
 
   const finishDrag = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     if (drag.current?.pointerId !== event.pointerId) return;

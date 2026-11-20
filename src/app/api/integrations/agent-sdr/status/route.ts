@@ -436,6 +436,38 @@ const mergeSnapshots = (
   };
 };
 
+async function fetchNetworkAgentStatus(): Promise<AgentSdrAgentSnapshot | null> {
+  const configured = process.env.NETWORK_SUPERVISION_BASE_URL?.trim();
+  if (!configured) return null;
+
+  let location = "—";
+  let connected = false;
+  try {
+    const base = new URL(configured);
+    if (base.protocol !== "http:" && base.protocol !== "https:") {
+      throw new Error("Invalid network supervision URL");
+    }
+    location = base.host;
+    const response = await fetch(new URL("/health", base.origin), {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(2500),
+    });
+    connected = response.ok && (await response.json())?.ok === true;
+  } catch {
+    // Keep the network card offline if its own health check fails.
+  }
+  return {
+    id: "network",
+    connected,
+    working: false,
+    status: connected ? "已连接" : "未连接",
+    task: connected ? "待命" : "等待网络监管服务恢复",
+    location,
+    metrics: [],
+  };
+}
+
 // ── GET handler ─────────────────────────────────────────────────────────────
 
 export async function GET() {
@@ -445,9 +477,10 @@ export async function GET() {
     .map((target) => target.baseUrl);
   const risTarget = targets.find((target) => target.kind === "ris");
 
-  const [results, risSnapshot] = await Promise.all([
+  const [results, risSnapshot, networkStatus] = await Promise.all([
     Promise.allSettled(agentSdrUrls.map((baseUrl) => fetchStatusSnapshot(baseUrl))),
     risTarget ? fetchRisStatusSnapshot(risTarget.baseUrl) : Promise.resolve(null),
+    fetchNetworkAgentStatus(),
   ]);
 
   const snapshots: AgentSdrStatusSnapshot[] = [];
@@ -467,6 +500,7 @@ export async function GET() {
   }
 
   const merged = mergeSnapshots(snapshots, agentSdrUrls);
+  if (networkStatus) merged.agents.network = networkStatus;
   if (risTarget && risSnapshot) {
     merged.connected = merged.connected || risSnapshot.connected;
     merged.checkedAt = [merged.checkedAt, risSnapshot.checkedAt].sort().reverse()[0];

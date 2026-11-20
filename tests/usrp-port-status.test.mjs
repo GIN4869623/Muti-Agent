@@ -81,3 +81,26 @@ test("malformed targets fail cleanly without attempting a connection", async () 
   assert.equal(await isTcpPortOpen("invalid"), false);
   assert.equal(await isTcpPortOpen("file:///tmp/test"), false);
 });
+
+test("network supervision follows its own health check independently of Agent_SDR", async t => {
+  const envName = "NETWORK_SUPERVISION_BASE_URL";
+  const previousValue = process.env[envName];
+  process.env[envName] = "http://network.test:3000";
+  t.after(() => {
+    if (previousValue === undefined) delete process.env[envName];
+    else process.env[envName] = previousValue;
+  });
+  setTargets([]);
+  let ready = true;
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: ready }));
+  const online = await (await GET()).json();
+  assert.equal(String(fetch.mock.calls[0].arguments[0]), "http://network.test:3000/health");
+  assert.equal(online.agents.network.connected, true);
+  assert.equal(online.agents.network.location, "network.test:3000");
+  assert.equal(online.agents.usrp.connected, false);
+
+  ready = false;
+  const offline = await (await GET()).json();
+  assert.equal(offline.agents.network.connected, false);
+  assert.equal(offline.agents.network.status, "未连接");
+});

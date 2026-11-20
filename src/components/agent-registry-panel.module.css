@@ -1,0 +1,119 @@
+.entry {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+}
+
+.launcher, .primary, .textButton, .iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.launcher, .primary {
+  min-height: 31px;
+  padding: 5px 10px;
+  border: 1px solid rgb(52 214 244 / 0.35);
+  color: #abf0fa;
+  background: rgb(52 214 244 / 0.10);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.launcher:hover, .primary:hover { background: rgb(52 214 244 / 0.19); }
+.launcher svg, .primary svg, .textButton svg { width: 14px; height: 14px; flex: none; }
+
+.dialog {
+  --registry-border: #2c455d;
+  --registry-muted: #a2b7cb;
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(476px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-right: 1px solid var(--registry-border);
+  background: #101e32;
+  color: #eef8ff;
+  box-shadow: 14px 0 45px rgb(0 0 0 / 0.34);
+}
+
+.dialog[open] { display: flex; flex-direction: column; }
+.dialog::backdrop { background: rgb(4 12 22 / 0.58); }
+
+.header, .toolbar, .agents li, .listRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.header {
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--registry-border);
+  background: #121f34;
+}
+
+.header h2 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 16px; font-weight: 720; }
+.header h2 svg { width: 17px; height: 17px; color: #65def1; }
+.iconButton { flex: none; width: 31px; height: 31px; border: 1px solid var(--registry-border); color: #c2d6e6; }
+.iconButton svg { width: 15px; height: 15px; }
+.textButton { min-height: 28px; padding: 2px 5px; color: #9cdeed; font-size: 12px; }
+.textButton:hover, .iconButton:hover { background: rgb(137 204 228 / 0.12); }
+.dialog :focus-visible, .launcher:focus-visible { outline: 2px solid #70e6f5; outline-offset: 2px; }
+.dialog :disabled { opacity: 0.52; cursor: wait; }
+
+.content { min-height: 0; flex: 1; overflow: auto; padding: 16px 18px 24px; font-size: 13px; }
+.toolbar { margin-bottom: 10px; }
+.content h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.content h4 { margin: 0; font-size: 13px; font-weight: 700; }
+.muted { margin: 4px 0 10px; color: var(--registry-muted); }
+.error, .notice { margin: 9px 0; padding: 8px 10px; border: 1px solid #744753; border-radius: 7px; color: #ffbac4; overflow-wrap: anywhere; }
+.notice { border-color: #316452; color: #a2efd2; }
+
+.agents { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.agents li { padding: 10px; border: 1px solid var(--registry-border); border-radius: 8px; background: rgb(255 255 255 / 0.025); }
+.agents li div { min-width: 0; overflow-wrap: anywhere; }
+.agents li p { margin: 3px 0 0; color: var(--registry-muted); font-size: 12px; }
+
+.form, .fields, .capability, .fields label:not(.checkbox), .listField {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+.form { margin-top: 12px; gap: 14px; }
+.fields { margin: 0; padding: 0; border: 0; gap: 13px; }
+.fields .toolbar { margin: 0; }
+.capability { margin: 0; padding: 9px 11px 11px; border: 1px solid var(--registry-border); border-radius: 8px; gap: 10px; }
+.capability legend { padding: 0 4px; color: var(--registry-muted); font-size: 12px; }
+.fields input:not([type="checkbox"]), .fields textarea, .fields select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--registry-border);
+  border-radius: 6px;
+  background: #0a1628;
+  color: #eef8ff;
+}
+.fields input[readonly] { color: var(--registry-muted); }
+.fields textarea { resize: vertical; }
+.fields .checkbox { display: flex; align-items: center; gap: 7px; }
+.listField .textButton, .capability > .textButton { justify-self: start; }
+.form .primary { justify-self: start; }
+.interfaceFields { display: grid; min-width: 0; gap: 8px; }
+.interfaceOptions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+@media (max-width: 520px) {
+  .entry { flex: none; }
+  .launcher { width: 34px; padding: 5px; }
+  .launcher span { display: none; }
+}

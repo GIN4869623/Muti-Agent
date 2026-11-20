@@ -108,6 +108,9 @@ export function useAgentSdrLive() {
             agents: {
               ...current.agents,
               usrp: { ...current.agents.usrp, connected: false, working: false, status: "未连接", task: "等待端口检测恢复" },
+              ...(current.agents.network && {
+                network: { ...current.agents.network, connected: false, working: false, status: "未连接" },
+              }),
             },
           } : null);
         }

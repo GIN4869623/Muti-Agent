@@ -10,6 +10,10 @@ type KnowledgeCaller = KnowledgePeer & {
 export const KNOWLEDGE_CALLERS: readonly KnowledgeCaller[] = [
   { id: "direct", name: "普通检索", shortName: "检索", aliases: ["普通检索"], link: null },
   {
+    id: "intent", name: "意图识别智能体", shortName: "意图识别",
+    aliases: ["意图识别智能体", "意图识别", "intent", "intent-agent"], link: null,
+  },
+  {
     id: "supervisor", name: "编排智能体", shortName: "编排",
     aliases: ["编排智能体", "协同编排智能体", "supervisor"],
     link: { request: "M57 114 Q72 82 78 52", response: "M78 52 Q72 82 57 114" },
