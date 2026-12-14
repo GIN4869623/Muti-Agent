@@ -20,6 +20,7 @@ import { CollaborationConnections } from "@/components/collaboration-connections
 import { getBusinessTasks, getFlowSignals, getOrchestrationSnapshot, isDirectKnowledgeRun } from "@/lib/integrations/collaboration-flow";
 import { OrchestratorPanel } from "@/components/orchestrator-panel";
 import { IntentPanel } from "@/components/intent-panel";
+import { TraceHistoryPanel } from "@/components/trace-history-panel";
 import { handlingModeNames, intentPhaseNames, intentTypeNames, type ForwardedRun, type IntentRun } from "@/lib/integrations/intent";
 import type { OrchestratorHealth, OrchestratorResult } from "@/lib/integrations/orchestrator";
 
@@ -61,6 +62,7 @@ export default function CommandCenterPage() {
   const [clearedReplyId, setClearedReplyId] = useState<string | null>(null);
   const [intentConnected, setIntentConnected] = useState(false);
   const [orchestratorHealth, setOrchestratorHealth] = useState<OrchestratorHealth | null>(null);
+  const [arrivedBusinessDispatches, setArrivedBusinessDispatches] = useState<ReadonlySet<string>>(() => new Set());
   const diagram = useRef<HTMLDivElement>(null);
   const handleIntentRunning = useCallback((request: string | null) => {
     setIntentRequest(request);
@@ -70,7 +72,11 @@ export default function CommandCenterPage() {
       setOrchestration(null);
       setOrchestratorRequest(null);
       setClearedReplyId(null);
+      setArrivedBusinessDispatches(new Set());
     }
+  }, []);
+  const handleBusinessDispatchArrival = useCallback((id: string) => {
+    setArrivedBusinessDispatches(previous => previous.has(id) ? previous : new Set([...previous, id]));
   }, []);
   const handleIntentRunChange = useCallback((run: IntentRun | null) => {
     setIntentProgress(previous => ({
@@ -116,8 +122,8 @@ export default function CommandCenterPage() {
   );
   const businessTasks = useMemo(
     () => getBusinessTasks(liveActivityEvents,
-      intentRequest || intentRun?.status !== "running" ? intentRun : null, usrpLocation),
-    [liveActivityEvents, intentRequest, intentRun, usrpLocation],
+      intentRequest || intentRun?.status !== "running" ? intentRun : null, usrpLocation, orchestration, arrivedBusinessDispatches),
+    [liveActivityEvents, intentRequest, intentRun, orchestration, usrpLocation, arrivedBusinessDispatches],
   );
   const currentIntent = intentRequest && intentRun?.status === "running" ? intentRun : null;
   const intentWorking = Boolean(intentRequest && (!intentRun || currentIntent));
@@ -135,12 +141,15 @@ export default function CommandCenterPage() {
   const networkStatus = networkAgent
     ? networkAgent.connected ? "待命" : "未连接"
     : liveAgentSdrAgents ? "未配置" : "检测中";
-  const networkWorking = plan
-    ? plan.status === "running" && latestTasks?.some(task => task.agent === "device_manager" && plan.task_statuses[task.task_id] === "running") === true
-    : isReceiving("network");
-  const knowledgeWorking = knowledge.agent.working || (plan
-    ? plan.status === "running" && latestTasks?.some(task => task.agent === "knowledge" && plan.task_statuses[task.task_id] === "running") === true
-    : isReceiving("knowledge"));
+  const activePlan = plan ?? currentIntent;
+  const activeTasks = activePlan?.plan_history.at(-1)?.tasks;
+  const agentWorking = (agent: "device_manager" | "knowledge", node: "network" | "knowledge") =>
+    activeTasks
+      ? activePlan?.status === "running"
+        && activeTasks.some(task => task.agent === agent && activePlan.task_statuses[task.task_id] === "running")
+      : isReceiving(node);
+  const networkWorking = agentWorking("device_manager", "network");
+  const knowledgeWorking = knowledge.agent.working || agentWorking("knowledge", "knowledge");
   const stage = orchestratorWorking ? "编排处理中"
     : intentWorking ? intentPhase
     : businessTasks.length ? "业务执行中" : "等待请求";
@@ -197,7 +206,7 @@ export default function CommandCenterPage() {
               <span><Clock3 aria-hidden="true" />{stage}</span>
             </div>
             <div className={flow.diagram} ref={diagram}>
-              <CollaborationConnections diagram={diagram} signals={signals} />
+              <CollaborationConnections diagram={diagram} signals={signals} onBusinessDispatchArrival={handleBusinessDispatchArrival} />
               <article className={flow.node} data-flow-node="intent" data-connected={intentConnected}
                 data-active={intentWorking && !forwardedRun}>
                 <div className={flow.nodeBody}>
@@ -291,10 +300,14 @@ export default function CommandCenterPage() {
           <section className={flow.inspector} aria-labelledby="tracking-heading">
             <div className={flow.sectionHeading}>
               <h2 id="tracking-heading">请求与结果</h2>
-              <button type="button" className={flow.panelAction} disabled={!canClearReply}
-                onClick={() => setClearedReplyId(replyId)}>
-                <Eraser aria-hidden="true" />清除回复
-              </button>
+              <div className={flow.inspectorActions}>
+                <TraceHistoryPanel buttonClassName={flow.panelAction}
+                  currentTraceId={canClearReply && intentRun?.status !== "running" ? intentRun?.trace_id : null} />
+                <button type="button" className={flow.panelAction} disabled={!canClearReply}
+                  onClick={() => setClearedReplyId(replyId)}>
+                  <Eraser aria-hidden="true" />清除回复
+                </button>
+              </div>
             </div>
             <IntentPanel onRunningChange={handleIntentRunning} onOrchestrationRun={setForwardedRun}
               onRunChange={handleIntentRunChange} onConnectionChange={setIntentConnected} clearedReplyId={clearedReplyId} />

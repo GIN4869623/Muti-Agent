@@ -32,6 +32,7 @@ export type OrchestratorResult = {
   clarification_questions?: string[];
   plan_history: Array<{ version: number; tasks: OrchestratorTask[] }>;
   task_statuses: Record<string, string>;
+  business_invocations?: Array<{ task_id: string; attempt: number; device_id: string }>;
   results: Record<string, Array<{
     attempt: number;
     result: { status: string; summary: string; data: Record<string, unknown>; error: string | null };

@@ -25,11 +25,15 @@ const risResult = {
   results: { ris: [{ attempt: 1, result: { status: "succeeded", data: { response_received: true } } }] },
 };
 
-test("a direct dispatch lights the outbound business link and the confirmed result reverses it", () => {
-  const [send] = getFlowSignals(run, null, []);
+test("a confirmed business request and response light both directions", () => {
+  assert.deepEqual(getFlowSignals(run, null, []), []);
+  const [send] = getFlowSignals(run, null, [event("started")]);
   assert.deepEqual([send.from, send.to, send.direction], ["intent", "business", "send"]);
-  const [back] = getFlowSignals({ ...run, ...risResult, status: "succeeded" }, null, [event("started")]);
-  assert.deepEqual([back.from, back.to, back.direction], ["business", "intent", "return"]);
+  const [sent, back] = getFlowSignals({ ...run, ...risResult, status: "succeeded" }, null, [event("started")]);
+  assert.deepEqual(sent, send);
+  assert.deepEqual([back.from, back.to, back.direction, back.delayMs], ["business", "intent", "return", 1600]);
+  const fromTerminal = getFlowSignals({ ...run, ...risResult, status: "succeeded" }, null, []);
+  assert.deepEqual(fromTerminal.map(({ direction }) => direction), ["send", "return"]);
 });
 
 test("a tracked handoff waits for its own knowledge task state", () => {
@@ -80,8 +84,7 @@ test("SSE replays, different request IDs, and timeouts cannot produce a successf
     delivery: "replay", sourceAgentId: "intent", targetAgentId: "ris-agent",
   })]), []);
   const other = event("completed", { runId: "req-" + "b".repeat(32) + ":ris:1" });
-  const [send] = getFlowSignals(run, null, [other]);
-  assert.equal(send.direction, "send");
+  assert.deepEqual(getFlowSignals(run, null, [other]), []);
   const [failure] = getFlowSignals(run, null, [event("failed")]);
   assert.equal(failure.direction, "fault");
 });
@@ -107,12 +110,52 @@ test("the legacy knowledge sender cannot add a second route to a direct knowledg
   assert.deepEqual(signals.map(s => [s.from, s.to]), [["intent", "knowledge"]]);
 });
 
-test("an explicit task failure stays an error route even if an earlier activity looked successful", () => {
+test("a completed tool activity alone cannot stand in for a business reply", () => {
   const failure = { ...run, ...risResult, status: "failed", results: {
     ris: [{ attempt: 1, result: { status: "failed", data: {}, error: "adapter failed" } }],
   } };
-  const [signal] = getFlowSignals(failure, null, [event("tool_completed")]);
-  assert.deepEqual([signal.from, signal.to, signal.direction], ["intent", "business", "fault"]);
+  assert.deepEqual(getFlowSignals(failure, null, [event("tool_completed")]), []);
+});
+
+test("local USRP activation stays in the execution tree without business layer arrows", () => {
+  const dispatched = { ...run, handling_mode: "fixed_workflow", execution_targets: ["usrp"] };
+  const routing = { ...dispatched, phase: "routing", execution_targets: [] };
+  assert.deepEqual(getFlowSignals(routing, null, []), []);
+  assert.deepEqual(getFlowSignals(dispatched, null, []), []);
+
+  const activationFailure = {
+    ...dispatched, status: "failed", phase: "completed",
+    plan_history: [{ version: 1, tasks: [{ task_id: "scan", agent: "usrp" }] }],
+    results: { scan: [{ attempt: 1, result: { status: "failed", data: { stage: "activation" } } }] },
+  };
+  const handoffEvent = event("started", {
+    runId: "legacy-handoff", sourceAgentId: "intent", targetAgentId: "supervisor",
+  });
+  const orchestrationEvent = event("started", {
+    runId: "legacy-business", sourceAgentId: "supervisor", targetAgentId: "usrp",
+  });
+  const activationEvent = event("failed", {
+    agentId: "usrp", runId: id + ":scan:1", sourceAgentId: "usrp", targetAgentId: "intent",
+  });
+  assert.deepEqual(getFlowSignals(null, null, [handoffEvent], true), []);
+  const signals = getFlowSignals(activationFailure, null, [handoffEvent, orchestrationEvent, activationEvent]);
+  assert.deepEqual(signals, []);
+});
+
+test("an error returned by the business service has a reply arrow to the caller", () => {
+  const failedReply = {
+    ...run, ...risResult, status: "failed",
+    results: { ris: [{ attempt: 1, result: { status: "failed", data: { response_received: true } } }] },
+  };
+  const signals = getFlowSignals(failedReply, null, [event("failed")]);
+  assert.deepEqual(signals.map(({ from, to, direction }) => [from, to, direction]), [
+    ["intent", "business", "send"], ["business", "intent", "return"],
+  ]);
+  const legacyRisReply = {
+    ...failedReply,
+    results: { ris: [{ attempt: 1, result: { status: "failed", data: {}, error: "ris_error" } }] },
+  };
+  assert.deepEqual(getFlowSignals(legacyRisReply, null, []), signals);
 });
 
 test("uncorrelated legacy knowledge returns cannot lead a newly submitted intent", () => {
@@ -121,6 +164,68 @@ test("uncorrelated legacy knowledge returns cannot lead a newly submitted intent
   assert.deepEqual(getFlowSignals(null, null, [response], true), []);
   const recognizing = { ...run, phase: "recognizing", handling_mode: null, execution_targets: [] };
   assert.deepEqual(getFlowSignals(recognizing, null, [response], true), []);
+});
+
+test("a skipped knowledge lookup in a fixed workflow cannot borrow unrelated knowledge activity", () => {
+  const knowledge = { task_id: "skill", agent: "knowledge" };
+  const runWithSkippedSkill = {
+    ...run, handling_mode: "fixed_workflow", execution_targets: ["usrp"], status: "failed", phase: "completed",
+    plan_history: [{ version: 1, tasks: [knowledge, { task_id: "scan", agent: "usrp" }] }],
+    task_statuses: { skill: "skipped", scan: "failed" },
+    results: { scan: [{ attempt: 1, result: { status: "failed", data: { stage: "activation" } } }] },
+  };
+  const liveEvents = [
+    event("started", { agentId: "rag", runId: "another-knowledge-request", sourceAgentId: "intent", targetAgentId: "rag" }),
+    event("completed", { agentId: "rag", runId: "another-knowledge-request", sourceAgentId: "rag", targetAgentId: "intent" }),
+  ];
+  const signals = getFlowSignals(runWithSkippedSkill, null, liveEvents);
+  assert.deepEqual(signals, []);
+});
+
+test("a fixed workflow draws knowledge send and return from its own lookup result", () => {
+  const lookup = { task_id: "skill", agent: "knowledge" };
+  const state = {
+    ...run, handling_mode: "fixed_workflow", execution_targets: ["usrp"],
+    status: "rejected", phase: "completed",
+    plan_history: [{ version: 1, tasks: [lookup] }],
+    task_statuses: { skill: "rejected" },
+    results: { skill: [{ attempt: 1, result: { status: "rejected", data: {}, error: "usrp_skill_not_verified" } }] },
+  };
+  const live = event("completed", { agentId: "rag", runId: id + ":skill:1", sourceAgentId: "rag", targetAgentId: "intent" });
+  const signals = getFlowSignals(state, null, [live]);
+  assert.deepEqual(signals.map(({ from, to, direction, delayMs }) => [from, to, direction, delayMs]), [
+    ["intent", "knowledge", "send", undefined], ["knowledge", "intent", "return", undefined],
+  ]);
+  assert.equal(signals[1].after, signals[0].id);
+});
+
+test("a registered scan waits for the knowledge reply, shows its bound device, and returns after the send", () => {
+  const scan = { task_id: "scan", agent: "usrp", dependencies: ["skill"] };
+  const selected = {
+    ...run, handling_mode: "fixed_workflow", execution_targets: ["usrp"],
+    plan_history: [{ version: 1, tasks: [{ task_id: "skill", agent: "knowledge" }, scan] }],
+    task_statuses: { skill: "succeeded", scan: "running" },
+    results: { skill: [{ attempt: 1, result: { status: "succeeded", data: {} } }] },
+  };
+  assert.deepEqual(getBusinessTasks([], selected), []);
+  assert.equal(getFlowSignals(selected, null, []).some(signal => signal.to === "business"), false);
+  const sending = { ...selected, business_invocations: [{ task_id: "scan", attempt: 1, device_id: "USRP-01" }] };
+  const [, knowledgeReply, send] = getFlowSignals(sending, null, []);
+  assert.deepEqual([send.from, send.to, send.after], ["intent", "business", knowledgeReply.id]);
+  assert.deepEqual(getBusinessTasks([], sending, undefined, null, new Set()), []);
+  assert.deepEqual(getBusinessTasks([], sending, undefined, null, new Set([knowledgeReply.id])), []);
+  const arrived = new Set([send.id]);
+  assert.deepEqual(getBusinessTasks([], sending, undefined, null, arrived).map(t => [t.task, t.hardware]),
+    [["接收式频谱扫描", "USRP-01"]]);
+
+  const finished = {
+    ...sending, status: "failed", task_statuses: { skill: "succeeded", scan: "failed" },
+    results: { ...sending.results, scan: [{ attempt: 1, result: { status: "failed", data: { response_received: true } } }] },
+  };
+  const [, , completedSend, reply] = getFlowSignals(finished, null, []);
+  assert.equal(completedSend.id, send.id);
+  assert.deepEqual([reply.from, reply.to, reply.direction, reply.after], ["business", "intent", "return", send.id]);
+  assert.deepEqual(getBusinessTasks([], finished, undefined, null, arrived), []);
 });
 
 test("a terminal first poll still plays intention to knowledge before knowledge to intention", () => {

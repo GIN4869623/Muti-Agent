@@ -6,6 +6,7 @@ import { useDraggablePanel } from "@/hooks/useDraggablePanel";
 import { ModelSelector } from "@/components/model-selector";
 import { WorkflowResult, WorkflowReply } from "@/components/workflow-result";
 import { orchestratorStatusNames } from "@/lib/integrations/orchestrator";
+import { readWithRetry } from "@/lib/integrations/read-with-retry";
 import type { ForwardedRun } from "@/lib/integrations/intent";
 import type { OrchestratorHealth, OrchestratorResult } from "@/lib/integrations/orchestrator";
 import styles from "./orchestrator-panel.module.css";
@@ -50,7 +51,7 @@ export function OrchestratorPanel({ forwardedRun, onRunningChange, onHealthChang
       if (controller) return;
       controller = new AbortController();
       try {
-        const response = await fetch("/api/integrations/orchestrator", { cache: "no-store", signal: controller.signal });
+        const response = await readWithRetry("/api/integrations/orchestrator", controller.signal);
         const data = await response.json();
         if (!response.ok || data.status !== "ok") throw new Error(data.detail || "编排服务暂不可用");
         if (!disposed) { setHealth(data); onHealthChange(data); }

@@ -71,11 +71,13 @@ function route(layout: Layout, from: FlowNode, to: FlowNode): Link {
   return turnToward(start, end);
 }
 
-export function CollaborationConnections({ diagram, signals }: {
+export function CollaborationConnections({ diagram, signals, onBusinessDispatchArrival }: {
   diagram: RefObject<HTMLDivElement | null>;
   signals: FlowSignal[];
+  onBusinessDispatchArrival: (id: string) => void;
 }) {
   const [layout, setLayout] = useState<Layout | null>(null);
+  const [finished, setFinished] = useState<Set<string>>(() => new Set());
   const marker = useId().replaceAll(":", "");
   useEffect(() => {
     const board = diagram.current;
@@ -101,7 +103,10 @@ export function CollaborationConnections({ diagram, signals }: {
     return () => observer.disconnect();
   }, [diagram]);
 
-  const visibleSignals = signals.filter(signal => signal.direction !== "trace");
+  const playable = signals.filter(signal => signal.direction !== "trace");
+  const signalIds = new Set(playable.map(signal => signal.id));
+  const visibleSignals = playable.filter(signal =>
+    !signal.after || finished.has(signal.after) || !signalIds.has(signal.after));
   if (!layout || visibleSignals.length === 0) return null;
 
   return <svg className={styles.connections} aria-hidden="true">
@@ -118,18 +123,29 @@ export function CollaborationConnections({ diagram, signals }: {
       const end = returning ? link.start : link.end;
       const arrow = `url(#${marker}-arrow)`;
       const timing = signal.delayMs ? { "--signal-delay": `${signal.delayMs}ms` } as CSSProperties : undefined;
-      return <g key={signal.id}>
-        {signal.direction === "fault" ? <path d={path} className={styles.faultTrace} data-fault="true" /> : null}
-        <g className={styles.signal} data-direction={signal.direction} style={timing}>
-          <path className={styles.signalGlow} d={path} />
-          <path className={styles.signalLine} d={path}
-            markerStart={returning ? arrow : undefined}
-            markerEnd={signal.direction === "send" ? arrow : undefined} />
-          <path className={styles.signalTrail} d={path} pathLength="100" />
-          <circle r="3.6" className={styles.packet} data-flow-packet
-            style={{ offsetPath: `path("${path}")` }} />
-          <circle className={styles.arrival} cx={end[0]} cy={end[1]} r="5" />
-        </g>
+      const businessDispatch = signal.direction === "send" && signal.to === "business";
+      return <g key={signal.id} className={styles.signal} data-direction={signal.direction}
+        data-flow-from={signal.from} data-flow-to={signal.to} style={timing}
+        onAnimationStart={event => {
+          if (businessDispatch && event.target === event.currentTarget &&
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            onBusinessDispatchArrival(signal.id);
+          }
+        }}
+        onAnimationEnd={event => {
+          if (event.target !== event.currentTarget) return;
+          setFinished(previous => new Set([...previous].filter(id => signalIds.has(id)).concat(signal.id)));
+          if (businessDispatch) onBusinessDispatchArrival(signal.id);
+        }}>
+        <path className={styles.signalGlow} d={path} />
+        <path className={styles.signalLine} d={path}
+          markerStart={returning ? arrow : undefined}
+          markerEnd={signal.direction === "send" ? arrow : undefined} />
+        <path className={styles.signalTrail} d={path} pathLength="100" />
+        <circle r="3.6" className={styles.packet} data-flow-packet
+          onAnimationEnd={businessDispatch ? () => onBusinessDispatchArrival(signal.id) : undefined}
+          style={{ offsetPath: `path("${path}")` }} />
+        <circle className={styles.arrival} cx={end[0]} cy={end[1]} r="5" />
       </g>;
     })}
   </svg>;

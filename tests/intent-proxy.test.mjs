@@ -24,6 +24,7 @@ rmSync(dir, { recursive: true, force: true });
 
 const config = { baseUrl: "http://intent.test:18003", token: "server-only-token", timeoutMs: 10000 };
 const id = "req-" + "a".repeat(32);
+const traceId = "d5344cb6357f341e57c6111e73c9c67d";
 const pending = { request_id: id, status: "running", phase: "recognizing" };
 const intent = { handling_mode: "direct", intent_type: "device_query", domain: "device_management", target_type: "usrp",
   action: "list", execution_mode: "read_only", required_capabilities: ["device.list"], provided_parameters: {},
@@ -51,10 +52,10 @@ test("requests start one backend dispatch job and cannot inject recognized inten
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
 
-test("polling preserves actual execution targets, results and the orchestration handoff id", async t => {
+test("polling preserves execution targets, orchestration handoff id and trace id", async t => {
   setConfig(config);
   for (const state of [fixture, { ...fixture, handling_mode: "orchestrated", intent: { ...intent, handling_mode: "orchestrated" },
-    execution_targets: ["orchestrator"], orchestration_request_id: id }]) {
+    execution_targets: ["orchestrator"], orchestration_request_id: id, trace_id: traceId }]) {
     t.mock.method(globalThis, "fetch", async (url, options) => {
       assert.equal(url, config.baseUrl + "/api/intent/runs/" + id);
       assert.equal(options.method, "GET");

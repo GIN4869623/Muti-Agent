@@ -46,6 +46,7 @@ ul.clarification { padding-left: 30px; }
 .modelSelector select:focus-visible { outline: 2px solid var(--cc-cyan, #34d6f4); outline-offset: 2px; }
 .modelSelector select:disabled { opacity: .6; }
 .modelSelector p { margin: 0; }
+.modelRetry { justify-self: start; padding: 7px 10px; border: 1px solid rgb(116 162 190 / 0.35); border-radius: 8px; color: var(--cc-cyan, #34d6f4); background: var(--cc-panel, #15232f); font: inherit; font-size: 12px; cursor: pointer; }
 
 .inlineReply {
   min-width: 0;

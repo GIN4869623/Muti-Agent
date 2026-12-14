@@ -301,7 +301,7 @@
   color: var(--node-color);
   font-size: 11px;
 }
-.panelAction { margin-inline-start: auto; }
+.panelAction { margin-inline-start: auto; text-decoration: none; }
 .nodeAction:hover { background: color-mix(in srgb, var(--node-color) 18%, var(--node-inset)); }
 .panelAction:hover { background: var(--flow-reply-bg); }
 .panelAction:disabled { opacity: .55; cursor: not-allowed; }
@@ -309,13 +309,8 @@
 
 .businessPort { grid-area: business; min-height: 6px; }
 .connections { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.faultTrace {
-  fill: none;
-  stroke: var(--flow-fault);
-  stroke-linecap: round;
-  stroke-width: 1.9;
-}
 .signal {
+  --signal-travel: 850ms;
   color: var(--flow-blue);
   opacity: 0;
   animation: settle 1.6s linear var(--signal-delay, 0ms) forwards;
@@ -341,7 +336,7 @@
 .signalTrail {
   stroke-width: 4.2;
   stroke-dasharray: 14 118;
-  animation: trail 850ms linear var(--signal-delay, 0ms) both;
+  animation: trail var(--signal-travel) linear var(--signal-delay, 0ms) both;
   filter: drop-shadow(0 0 4px currentColor);
 }
 .packet {
@@ -352,14 +347,14 @@
   offset-anchor: center;
   offset-rotate: 0deg;
   filter: drop-shadow(0 0 5px currentColor);
-  animation: packet 850ms linear var(--signal-delay, 0ms) both;
+  animation: packet var(--signal-travel) linear var(--signal-delay, 0ms) both;
 }
 .arrival {
   stroke-width: 1.25;
   transform-box: fill-box;
   transform-origin: center;
   opacity: 0;
-  animation: arrival .5s calc(.71s + var(--signal-delay, 0ms)) ease-out forwards;
+  animation: arrival .5s calc(var(--signal-travel) + var(--signal-delay, 0ms)) ease-out forwards;
 }
 @keyframes settle { 0%, 68% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes packet {
@@ -540,6 +535,13 @@
   padding: 15px;
 }
 .inspector > .sectionHeading { grid-column: 1 / -1; }
+.inspectorActions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
 .panel {
   display: grid;
   align-content: start;

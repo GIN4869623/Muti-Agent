@@ -2,7 +2,7 @@ import type { OrchestratorResult } from "./orchestrator";
 
 export const handlingModeNames = {
   direct: "直接调用",
-  fixed_workflow: "固定流程",
+  fixed_workflow: "智能体协作",
   orchestrated: "动态编排",
 };
 
@@ -88,6 +88,7 @@ export type IntentRun = OrchestratorResult & {
   phase: keyof typeof intentPhaseNames;
   execution_targets: string[];
   orchestration_request_id: string | null;
+  trace_id?: string | null;
 };
 
 export type ForwardedRun = { request_id: string; request: string };

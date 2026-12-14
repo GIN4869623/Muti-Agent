@@ -6,11 +6,14 @@ import { useDraggablePanel } from "@/hooks/useDraggablePanel";
 import { isIntentHealth, isIntentRun, isIntentSubmission, intentPhaseNames, type ForwardedRun, type IntentHealth, type IntentRun } from "@/lib/integrations/intent";
 import { orchestratorAgentNames } from "@/lib/integrations/orchestrator";
 import { ModelSelector } from "@/components/model-selector";
+import { readWithRetry } from "@/lib/integrations/read-with-retry";
 import { WorkflowResult, WorkflowReply } from "@/components/workflow-result";
 import { IntentSummary } from "@/components/intent-summary";
 import styles from "./orchestrator-panel.module.css";
 import layout from "@/app/command-center/command-center.module.css";
 import flow from "@/app/command-center/collaboration.module.css";
+
+const intentStatusPollDelayMs = 500;
 
 export function IntentPanel({ onRunningChange, onOrchestrationRun, onRunChange, onConnectionChange, clearedReplyId }: {
   onRunningChange: (request: string | null) => void;
@@ -54,7 +57,7 @@ export function IntentPanel({ onRunningChange, onOrchestrationRun, onRunChange, 
       if (controller) return;
       controller = new AbortController();
       try {
-        const response = await fetch("/api/integrations/intent", { cache: "no-store", signal: controller.signal });
+        const response = await readWithRetry("/api/integrations/intent", controller.signal);
         const data = await response.json();
         if (!response.ok || !isIntentHealth(data)) throw new Error(data.detail || "意图识别服务返回的状态无效");
         if (!disposed) { setHealth(data); setConnection("意图识别服务已连接"); onConnectionChange(true); }
@@ -118,7 +121,7 @@ export function IntentPanel({ onRunningChange, onOrchestrationRun, onRunChange, 
         }
         if (state.status !== "running") break;
         if (Date.now() > deadline) throw new Error("等待请求结束超时，请先检查后端执行状态，勿重复提交");
-        await new Promise<void>(resolve => window.setTimeout(resolve, 1500));
+        await new Promise<void>(resolve => window.setTimeout(resolve, intentStatusPollDelayMs));
         if (controller.signal.aborted) throw new DOMException("已离开页面", "AbortError");
       }
     } catch (cause) {
@@ -173,9 +176,14 @@ export function IntentPanel({ onRunningChange, onOrchestrationRun, onRunChange, 
             <form className={styles.form} onSubmit={submit}>
               <label htmlFor="intent-request">想让智能体做什么？</label>
               <textarea id="intent-request" value={message} onChange={event => setMessage(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                  event.preventDefault();
+                  if (!event.repeat) event.currentTarget.form?.requestSubmit();
+                }}
                 rows={3} maxLength={2000} placeholder="例如：查询有哪些可用设备" disabled={busy} />
               <div className={styles.actions}>
-                <span>{busy ? run ? intentPhaseNames[run.phase] : "正在识别意图…" : health?.busy ? "服务正在处理其他请求" : "明确任务直接调用，复杂任务转交编排"}</span>
+                <span>{busy ? run ? intentPhaseNames[run.phase] : "正在识别意图…" : health?.busy ? "服务正在处理其他请求" : "Enter 发送 · Shift+Enter 换行"}</span>
                 <button type="submit" disabled={!message.trim() || busy || !health || health.busy}>
                   {busy ? <LoaderCircle className={styles.spin} aria-hidden="true" /> : <ScanSearch aria-hidden="true" />}
                   {busy ? "正在处理" : "识别并执行"}

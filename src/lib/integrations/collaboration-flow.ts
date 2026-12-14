@@ -9,6 +9,7 @@ export type FlowSignal = {
   to: FlowNode;
   direction: "send" | "return" | "trace" | "fault";
   delayMs?: number;
+  after?: string;
 };
 
 export type BusinessTask = {
@@ -67,6 +68,9 @@ const routes = new Set([
 ]);
 const transferMs = 1600;
 
+const businessInvocationId = (requestId: string, taskId: string, attempt: number) =>
+  `${requestId}:${taskId}:${attempt}:business`;
+
 export function getOrchestrationSnapshot(
   intent: IntentRun | null, orchestration: OrchestratorResult | null,
 ): OrchestratorResult | null {
@@ -91,8 +95,15 @@ export function getFlowSignals(
 ): FlowSignal[] {
   const signals = new Map<string, FlowSignal>();
   const knowledgeSignals: FlowSignal[] = [];
+  const knowledgeReplies = new Map<string, string>();
+  const businessReplies = new Map<string, FlowSignal>();
+  const businessSignals: FlowSignal[] = [];
+  const localActivationRoutes = new Set<string>();
   const snapshot = getOrchestrationSnapshot(intent, orchestration) ?? intent;
+  const invocations = snapshot?.business_invocations ?? [];
+  const trackedAttempts = new Set(invocations.map(call => `${call.task_id}:${call.attempt}`));
   const caller = intent?.orchestration_request_id ? "orchestrator" : "intent";
+  const localFixedWorkflow = caller === "intent" && intent?.handling_mode === "fixed_workflow";
   const trackingOrchestration = caller === "orchestrator" ||
     (intentPending && intent?.handling_mode === "orchestrated");
   const knowledgeDispatchObserved = intent !== null && intent.request_id === observedKnowledgeRequestId;
@@ -111,7 +122,7 @@ export function getFlowSignals(
   if (intent?.status === "running" && intent.phase === "executing" && intent.handling_mode === "direct") {
     for (const agent of intent.execution_targets) {
       const to = nodeFor(agent);
-      if (to) add("intent", to, "send", `${intent.request_id}:dispatch:${to}`);
+      if (to && to !== "business") add("intent", to, "send", `${intent.request_id}:dispatch:${to}`);
     }
   } else if (intent?.status === "running" && knowledgeDispatchObserved) {
     add("intent", "knowledge", "send", `${intent.request_id}:dispatch:knowledge`);
@@ -126,17 +137,21 @@ export function getFlowSignals(
       const attempt = attempts.at(-1);
       const taskKey = `${snapshot.request_id}:${task.task_id}`;
 
-      if (caller === "orchestrator" && to === "knowledge") {
+      if (to === "knowledge" && (caller === "orchestrator" || localFixedWorkflow)) {
         const send = (number: number) => {
           knowledgeSignals.push({ id: `${taskKey}:${number}:send`, from: caller, to, direction: "send" });
         };
         for (const completed of attempts) {
-          if (completed.result.status === "succeeded" || completed.result.data?.response_received === true) {
+          const { status, data } = completed.result;
+          if (status === "succeeded" || status === "rejected" || data?.response_received === true) {
             send(completed.attempt);
+            const id = `${taskKey}:${completed.attempt}:return`;
+            knowledgeReplies.set(task.task_id, id);
             knowledgeSignals.push({
-              id: `${taskKey}:${completed.attempt}:return`, from: to, to: caller, direction: "return", delayMs: transferMs,
+              id, from: to, to: caller, direction: "return",
+              ...(localFixedWorkflow ? { after: `${taskKey}:${completed.attempt}:send` } : { delayMs: transferMs }),
             });
-          } else if (completed.result.status === "failed") {
+          } else if (status === "failed") {
             knowledgeSignals.push({ id: `${taskKey}:${completed.attempt}:fault`, from: caller, to, direction: "fault" });
           }
         }
@@ -148,12 +163,39 @@ export function getFlowSignals(
 
       if (!to || !attempt) continue;
       const id = `${taskKey}:${attempt.attempt}:result`;
+      if (to === "business") {
+        if (trackedAttempts.has(`${task.task_id}:${attempt.attempt}`)) continue;
+        const route = `${caller}:business`;
+        if (attempt.result.data?.stage === "activation") {
+          localActivationRoutes.add(route);
+        } else if (attempt.result.data?.response_received === true ||
+          (task.agent === "ris" && attempt.result.error === "ris_error")) {
+          businessReplies.set(route, { id, from: to, to: caller, direction: "return", delayMs: transferMs });
+        }
+        continue;
+      }
       if (attempt.result.status === "failed") {
         add(caller, to, "fault", id);
       } else if (attempt.result.status === "succeeded" || attempt.result.data?.response_received === true) {
         add(to, caller, "return", id);
       } else {
         add(caller, to, "trace", id);
+      }
+    }
+    for (const call of invocations) {
+      const task = tasks.get(call.task_id);
+      const id = businessInvocationId(snapshot.request_id, call.task_id, call.attempt);
+      const after = task?.dependencies?.map(dep => knowledgeReplies.get(dep)).findLast(Boolean);
+      businessSignals.push({ id: `${id}:send`, from: caller, to: "business", direction: "send", after });
+      const attempt = snapshot.results[call.task_id]?.find(entry => entry.attempt === call.attempt);
+      if (attempt?.result.data?.response_received === true) {
+        businessSignals.push({
+          id: `${id}:return`, from: "business", to: caller, direction: "return", after: `${id}:send`,
+        });
+      } else if (attempt?.result.status === "failed" || attempt?.result.status === "unknown") {
+        businessSignals.push({
+          id: `${id}:fault`, from: caller, to: "business", direction: "fault", after: `${id}:send`,
+        });
       }
     }
   }
@@ -184,9 +226,20 @@ export function getFlowSignals(
     }
     const route = terminal ? `${to}:${from}` : `${from}:${to}`;
     if (!routes.has(route)) continue;
+    if ((intent || intentPending) && route.endsWith(":business")) {
+      if (!intent || requestId !== intent.request_id || route !== `${caller}:business` || localActivationRoutes.has(route)) continue;
+      if (invocations.length && ["usrp", "usrp-agent"].includes(event.agentId)) continue;
+      // A completed activity is distinct from a response received by this workflow.
+      if (terminal && (event.phase !== "failed" || businessReplies.has(route))) continue;
+    }
+    if ((intent || intentPending) && (from === "orchestrator" || to === "orchestrator")) {
+      // The tracked run only shows a handoff acknowledged by the intent service.
+      if (route === "intent:orchestrator" || caller === "intent") continue;
+    }
     // The tracked run uses task-and-attempt IDs. The knowledge webhook has a
     // different ID; animating both sources would replay the same result.
-    if (trackingOrchestration && route === "orchestrator:knowledge") continue;
+    if ((trackingOrchestration && route === "orchestrator:knowledge") ||
+      (localFixedWorkflow && route === "intent:knowledge")) continue;
     const direction = event.phase === "failed" ? "fault" : terminal ? "return" : "send";
     const id = `${event.runId ?? event.eventId}:${route}:${direction}`;
     liveSignals.set(route, direction === "fault" ? { id, from: to, to: from, direction } : { id, from, to, direction });
@@ -195,8 +248,12 @@ export function getFlowSignals(
   for (const [route, signal] of liveSignals) {
     // A final result takes precedence over activity emitted during the run.
     const final = signals.get(route)?.direction;
+    if (businessReplies.has(route) && signal.direction !== "send") continue;
     if ((final === "return" || final === "fault") && final !== signal.direction) continue;
     signals.set(route, signal);
+  }
+  for (const [route, reply] of businessReplies) {
+    if (!signals.has(route)) add(reply.to, reply.from, "send", `${reply.id}:send`);
   }
   const knowledgeReturn = signals.get("intent:knowledge");
   if (intent && directKnowledge && !knowledgeDispatchObserved && knowledgeReturn?.direction === "return") {
@@ -205,18 +262,36 @@ export function getFlowSignals(
     return [{
       id: `${intent.request_id}:dispatch:knowledge`,
       from: "intent", to: "knowledge", direction: "send",
-    }, ...signals.values(), ...knowledgeSignals];
+    }, ...signals.values(), ...knowledgeSignals, ...businessSignals, ...businessReplies.values()];
   }
-  return [...signals.values(), ...knowledgeSignals];
+  return [...signals.values(), ...knowledgeSignals, ...businessSignals, ...businessReplies.values()];
 }
 
 export function getBusinessTasks(
   events: AgentSdrActivityEvent[],
   intent: IntentRun | null,
   usrpLocation?: string,
+  orchestration: OrchestratorResult | null = null,
+  arrivedBusinessDispatches?: ReadonlySet<string>,
 ): BusinessTask[] {
   const seen = new Set<string>();
   const tasks: BusinessTask[] = [];
+  const snapshot = getOrchestrationSnapshot(intent, orchestration) ?? intent;
+  const invocations = snapshot?.business_invocations ?? [];
+  if (snapshot?.status === "running") {
+    for (const call of invocations) {
+      if (snapshot.task_statuses[call.task_id] !== "running" ||
+          snapshot.results[call.task_id]?.some(attempt => attempt.attempt === call.attempt)) continue;
+      const id = businessInvocationId(snapshot.request_id, call.task_id, call.attempt);
+      if (arrivedBusinessDispatches && !arrivedBusinessDispatches.has(`${id}:send`)) continue;
+      tasks.push({
+        id,
+        task: "接收式频谱扫描",
+        agent: businessName("usrp"),
+        hardware: call.device_id,
+      });
+    }
+  }
   for (const event of events) {
     const node = nodeFor(event.agentId);
     if (node && node !== "business") continue;
@@ -225,6 +300,8 @@ export function getBusinessTasks(
     if (seen.has(id)) continue;
     seen.add(id);
     if (!activePhases.has(event.phase)) continue;
+    if (invocations.length && snapshot?.request_id === requestForEvent(event) &&
+        ["usrp", "usrp-agent"].includes(event.agentId)) continue;
     if (intent && intent.status !== "running" && requestForEvent(event) === intent.request_id) continue;
     const hardware = deviceLabel(event.args?.device_id) ??
       (["usrp", "usrp-agent"].includes(event.agentId) ? usrpLocation : undefined);
